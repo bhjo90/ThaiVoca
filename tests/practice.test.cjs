@@ -4,18 +4,24 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { runInNewContext } = require("node:vm");
 
-// 브라우저에서 직접 읽는 두 스크립트를 같은 전역 환경에서 검사한다.
-const source = ["words.js", "practice.js"]
+// 브라우저에서 직접 읽는 스크립트를 같은 전역 환경에서 검사한다.
+const source = ["words.js", "practice.js", "study.js"]
   .map(name => readFileSync(join(__dirname, "..", name), "utf8")).join("\n");
-const { lessons, makeReview, chooseTile, makeTest, answerQuestion } =
-  runInNewContext(source + "\n({ lessons, makeReview, chooseTile, makeTest, answerQuestion })");
+const {
+  lessons, makeReview, chooseTile, makeTest, answerQuestion,
+  studyWord, startStudyQuiz, tryStudyAnswer, restoreStudy,
+} = runInNewContext(source + `
+  ({ lessons, makeReview, chooseTile, makeTest, answerQuestion,
+     studyWord, startStudyQuiz, tryStudyAnswer, restoreStudy })
+`);
 const words = lessons.flatMap(lesson => lesson.words);
 
-test("생활 단어 100개는 심볼, 한국어, 태국어로 각각 구분할 수 있다", () => {
-  assert.equal(lessons.length, 10);
+test("생활 어휘 500개는 심볼, 한국어, 태국어로 각각 구분할 수 있다", () => {
+  assert.equal(lessons.length, 50);
   for (const group of lessons) assert.equal(group.words.length, 10);
   for (const key of ["symbol", "ko", "th"]) {
-    assert.equal(new Set(words.map(word => word[key])).size, 100, key);
+    const normalized = words.map(word => word[key].normalize("NFKC").replace(/[\uFE0E\uFE0F]/g, ""));
+    assert.equal(new Set(normalized).size, 500, key);
   }
   for (const word of words) {
     assert.ok(word.symbol);
@@ -78,7 +84,7 @@ test("세 칸을 어떤 순서로 눌러도 같은 단어일 때만 잠긴다", 
   assert.equal(Object.keys(round.picks).length, 0);
 });
 
-test("1~100개 오답 복습은 각 목표를 한 번만 내고 작은 판에도 보기를 채운다", () => {
+test("1~500개 오답 복습은 각 목표를 한 번만 내고 작은 판에도 보기를 채운다", () => {
   for (let n = 1; n <= words.length; n++) {
     const targets = words.slice(0, n);
     const { rounds } = makeReview(targets);
@@ -101,4 +107,83 @@ test("1~100개 오답 복습은 각 목표를 한 번만 내고 작은 판에도
     }
     assert.equal(seen.size, n);
   }
+});
+
+test("50강 모두 매 카드 직후 같은 단어를 내고 앞서 본 보기만 섞는다", () => {
+  for (const { words } of lessons) {
+    const round = restoreStudy(words);
+    for (let i = 0; i < words.length; i++) {
+      assert.equal(round.done, i);
+      assert.equal(round.quiz, null);
+      const target = studyWord(words, round);
+      assert.equal(target, words[i]);
+      startStudyQuiz(words, round);
+      const { choices } = round.quiz;
+      assert.equal(choices.length, i < 2 ? 2 : 3);
+      assert.equal(new Set(choices).size, choices.length);
+      assert.ok(choices.includes(target.th));
+      assert.ok(choices.every(th => (i ? words.slice(0, i + 1) : words).some(w => w.th === th)));
+      assert.equal(tryStudyAnswer(words, round, target.th), true);
+      assert.equal(tryStudyAnswer(words, round, target.th), undefined);
+    }
+    assert.equal(round.done, 10);
+    assert.equal(round.retried.length, 0);
+    startStudyQuiz(words, round);
+    assert.equal(round.quiz, null);
+  }
+});
+
+test("오답을 다시 누르거나 새로고침해도 정답을 맞힐 때까지 같은 문제를 유지한다", () => {
+  const { words } = lessons[12];
+  let round = restoreStudy(words, { start: 0, done: 4 });
+  const target = studyWord(words, round);
+  startStudyQuiz(words, round);
+  const before = [...round.quiz.choices];
+  const others = before.filter(th => th !== target.th);
+  for (const wrong of others) {
+    assert.equal(tryStudyAnswer(words, round, wrong), false);
+    assert.equal(tryStudyAnswer(words, round, wrong), undefined);
+    assert.equal(round.done, 4);
+    round = restoreStudy(words, JSON.parse(JSON.stringify(round)));
+    startStudyQuiz(words, round);
+    assert.deepEqual([...round.quiz.choices], before);
+    assert.ok(round.quiz.wrong.includes(wrong));
+    assert.equal(studyWord(words, round), target);
+  }
+  assert.equal(tryStudyAnswer(words, round, target.th), true);
+  assert.equal(round.done, 5);
+  assert.equal(round.quiz, null);
+  assert.deepEqual([...round.retried], [target.th]);
+});
+
+test("기존 카드 위치에서 시작해 앞뒤로 빠짐없이 열 단어를 낸다", () => {
+  const { words } = lessons[0];
+  for (let start = 0; start < words.length; start++) {
+    let round = restoreStudy(words, undefined, start);
+    const seen = new Set();
+    for (let i = 0; i < 10; i++) {
+      const target = studyWord(words, round);
+      assert.equal(target, words[(i + start) % 10]);
+      startStudyQuiz(words, round);
+      tryStudyAnswer(words, round, target.th);
+      seen.add(target);
+      round = restoreStudy(words, JSON.parse(JSON.stringify(round)));
+    }
+    assert.equal(seen.size, 10);
+    assert.equal(round.done, 10);
+  }
+});
+
+test("잘못된 저장값은 버리고, 한 단어만 남은 경우에도 보기는 두 개다", () => {
+  const one = [words[0]];
+  const fresh = restoreStudy(one, { start: -99, done: 1234, retried: ["x"] }, "x");
+  assert.equal(studyWord(one, fresh), one[0]);
+  startStudyQuiz(one, fresh);
+  assert.equal(fresh.quiz.choices.length, 2);
+  assert.ok(fresh.quiz.choices.includes(one[0].th));
+  const bad = restoreStudy(one, {
+    start: 0, done: 0, retried: [one[0].th], quiz: { choices: [one[0].th, "unknown"] },
+  });
+  assert.equal(bad.quiz, null);
+  assert.equal(bad.retried.length, 0);
 });
