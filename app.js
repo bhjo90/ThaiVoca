@@ -17,11 +17,15 @@ function loadProgress() {
   }
   const valid = (n, max) => Number.isInteger(n) && n >= 0 && n < max;
   const wrong = Array.isArray(saved?.wrong) ? saved.wrong : [];
+  const rounds = lessons.map(({ words }, i) =>
+    restoreStudy(words, saved?.rounds?.[i], saved?.positions?.[i]));
+  const completed = lessons.map(({ words }, i) =>
+    saved?.completed?.[i] === true || rounds[i].done === words.length);
   return {
     lesson: valid(saved?.lesson, lessons.length) ? saved.lesson : 0,
-    rounds: lessons.map(({ words }, i) =>
-      restoreStudy(words, saved?.rounds?.[i], saved?.positions?.[i])),
-    completed: lessons.map((_, i) => saved?.completed?.[i] === true),
+    rounds, completed,
+    checkpoints: restoreCheckpoints(completed, saved?.checkpoints),
+    checking: saved?.checking === true,
     autoListen: saved?.autoListen !== false,
     scores: lessons.map(({ words }, i) =>
       valid(saved?.scores?.[i], words.length + 1) ? saved.scores[i] : null),
@@ -31,21 +35,38 @@ function loadProgress() {
 
 const progress = loadProgress();
 const { mistakes } = progress;
-let mode = "learn";
-let words = lessons[progress.lesson].words;
-let round = progress.rounds[progress.lesson];
+let mode;
+let words;
+let round;
+let lockNotice = "";
 let lookBack = 0;
 let nextCardTimer;
 let reviewingMistakes = false;
 let review;
 let test;
 
+function availableMistakes() {
+  const limit = firstUnpassed(progress.checkpoints)?.end ?? lessons.length;
+  return [...mistakes].filter(word => word.lesson < limit);
+}
+
+function currentBlock() {
+  return blockFor(progress.lesson);
+}
+
+function currentCheckpoint() {
+  return progress.checkpoints[currentBlock().index];
+}
+
 function save() {
-  $("#mistake-count").textContent = mistakes.size;
+  $("#mistake-count").textContent = availableMistakes().length;
   const { lesson, rounds, completed, scores, autoListen } = progress;
   try {
     const wrong = [...mistakes].map(word => word.th);
-    localStorage.setItem(key, JSON.stringify({ lesson, rounds, completed, scores, wrong, autoListen }));
+    const checkpoints = progress.checkpoints.map(packCheckpoint);
+    localStorage.setItem(key, JSON.stringify({
+      lesson, rounds, completed, scores, wrong, autoListen, checkpoints, checking: mode === "checkpoint",
+    }));
   } catch {
     $("#storage-notice").hidden = false;
   }
@@ -58,6 +79,16 @@ function linkedLesson() {
 }
 
 function selectGroup(lesson, missed = null, start = "learn") {
+  if (!Number.isInteger(lesson) || lesson < 0 || lesson >= lessons.length) return;
+  lockNotice = "";
+  if (!canOpenLesson(lesson, progress.checkpoints)) {
+    const block = firstUnpassed(progress.checkpoints);
+    lockNotice = `${lesson + 1}강은 아직 잠겨 있어요. 먼저 ${block.label} 총정리를 통과하세요.`;
+    lesson = remainingLessons(block, progress.completed)[0] ?? block.end - 1;
+    missed = null;
+    start = "checkpoint";
+  }
+  if (missed && (!missed.length || missed.some(word => !canOpenLesson(word.lesson, progress.checkpoints)))) return;
   const linked = linkedLesson();
   if (linked !== null && linked !== lesson) history.replaceState(null, "", `#lesson-${lesson + 1}`);
   progress.lesson = lesson;
@@ -69,6 +100,7 @@ function selectGroup(lesson, missed = null, start = "learn") {
   review = test = null;
   save();
   render();
+  window.scrollTo(0, 0);
 }
 
 function showProgress(current, total = words.length, label = "", amount = current) {
@@ -98,6 +130,23 @@ function listenButton(word, compact = false, label = word.ko) {
 
 function button(action, label, type = "", disabled = false) {
   return `<button type="button" class="btn ${type}" data-action="${action}" ${disabled ? "disabled" : ""}>${label}</button>`;
+}
+
+function lessonButton(lesson, label, type = "btn primary") {
+  return `<button type="button" class="${type}" data-lesson="${lesson}">${label}</button>`;
+}
+
+function continueButton() {
+  const block = currentBlock();
+  const record = currentCheckpoint();
+  if (!checkpointPassed(record)) {
+    const remaining = remainingLessons(block, progress.completed);
+    if (!remaining.length) return button("checkpoint", `${block.label} 총정리`, "primary");
+    const next = remaining.find(i => i >= progress.lesson) ?? remaining[0];
+    if (next !== progress.lesson + 1) return lessonButton(next, `${next + 1}강 학습`);
+  }
+  if (progress.lesson === lessons.length - 1) return button("checkpoint", "완주 기록", "primary");
+  return button("next-lesson", "다음 강", "primary");
 }
 
 function listenByWord(parts) {
@@ -281,30 +330,40 @@ function studyAnswer(index) {
 function studyResults() {
   const retried = round.retried.map(th => byThai.get(th));
   const completed = progress.completed.filter(Boolean).length;
-  const nextLesson = !reviewingMistakes && progress.lesson + 1 < lessons.length;
+  const block = currentBlock();
+  const remaining = remainingLessons(block, progress.completed).length;
+  const hint = remaining
+    ? `${block.label} 총정리까지 ${remaining}강 남았어요.`
+    : `총정리에서 ${passMark}점 이상을 받으면 통과해요.`;
   showProgress(words.length);
   panel.innerHTML = `
     <div class="results surface">
       <h2>${words.length}개 학습 완료</h2>
       <p class="study-stats">첫 시도에 ${words.length - retried.length}개 · 다시 풀어 ${retried.length}개</p>
       ${reviewingMistakes ? "" : `<p class="total">전체 ${lessons.length}강 중 ${completed}강 완료</p>`}
+      ${!reviewingMistakes && !checkpointPassed(currentCheckpoint()) ? `<p class="block-hint">${hint}</p>` : ""}
     </div>
     <div class="actions">
       ${button("review", "짝 맞추기")}
-      ${nextLesson ? button("next-lesson", "다음 강", "primary") : button("test", "평가하기", "primary")}
+      ${reviewingMistakes ? button("test", "평가하기", "primary") : continueButton()}
     </div>
     <button type="button" class="restart" data-action="restart">이 라운드 다시 학습</button>
     ${retried.length ? `<h3 class="retry-title">다시 푼 항목</h3>${wordList(retried)}` : ""}`;
 }
 
+function activeTest() {
+  return mode === "checkpoint" ? currentCheckpoint().attempt : test;
+}
+
 function testQuestion() {
-  test ??= makeTest(words);
-  const question = test.questions[test.index];
+  if (mode === "test") test ??= makeTest(words);
+  const { questions, index } = activeTest();
+  const question = questions[index];
   if (!question) return results();
   const { word, choices, answer } = question;
   const correct = word === answer;
-  const last = test.index === words.length - 1;
-  showProgress(test.index + 1);
+  const last = index === questions.length - 1;
+  showProgress(index + 1, questions.length);
   panel.innerHTML = choicePanel(question) + `
     <div class="answer-row" role="status">
       ${answer ? `<span class="feedback ${correct ? "" : "error"}">
@@ -314,14 +373,28 @@ function testQuestion() {
 }
 
 function answer(index) {
-  const question = test.questions[test.index];
-  if (question.answer) return;
+  const session = activeTest();
+  const question = session?.questions[session.index];
+  if (!question || question.answer || !question.choices[index]) return;
   answerQuestion(question, question.choices[index], mistakes);
-  if (!reviewingMistakes && test.index === words.length - 1) {
+  if (mode === "test" && !reviewingMistakes && test.index === words.length - 1) {
     progress.scores[progress.lesson] = score();
   }
   save();
   testQuestion();
+}
+
+function advanceQuestion() {
+  const session = activeTest();
+  if (!session?.questions[session.index]?.answer) return;
+  lockNotice = "";
+  if (mode === "checkpoint" && session.index === session.questions.length - 1) {
+    finishCheckpoint(currentBlock(), currentCheckpoint());
+  } else {
+    session.index++;
+  }
+  if (mode === "checkpoint") save();
+  render();
 }
 
 function wordList(items) {
@@ -331,7 +404,6 @@ function wordList(items) {
 
 function results() {
   const missed = missedWords();
-  const nextLesson = !reviewingMistakes && progress.lesson + 1 < lessons.length;
   showProgress(words.length);
   panel.innerHTML = `
     <div class="results surface">
@@ -343,19 +415,91 @@ function results() {
       ${button("test", "다시 평가")}
       ${missed.length
         ? button("missed", "오답 복습", "primary")
-        : button(nextLesson ? "next-lesson" : "learn", nextLesson ? "다음 강" : "학습으로", "primary")}
+        : reviewingMistakes ? button("learn", "학습으로", "primary") : continueButton()}
     </div>
+    ${missed.length && !reviewingMistakes && !remainingLessons(currentBlock(), progress.completed).length
+      ? button("checkpoint", "총정리로 이동", "restart") : ""}
     ${missed.length ? wordList(missed) : ""}`;
+}
+
+function checkpointView() {
+  const block = currentBlock();
+  const record = currentCheckpoint();
+  if (record.attempt) return testQuestion();
+  if (record.missed) return checkpointResults(block, record);
+
+  const missing = remainingLessons(block, progress.completed);
+  const size = block.end - block.start;
+  const next = blocks[block.index + 1];
+  showProgress(size - missing.length, size, "학습 ");
+  panel.innerHTML = `
+    <div class="results surface checkpoint">
+      <h2>${block.label} 총정리</h2>
+      <p class="target">${block.words.length}문제 중 <strong>${block.required}개 이상</strong> 정답</p>
+      <p>한국어 ↔ 태국어 4지선다 · 첫 선택만 채점</p>
+      <p class="block-hint">${passMark}점 이상이면 ${next ? `${next.label}이 열려요.` : "100강을 완주해요."}</p>
+    </div>
+    ${missing.length ? `
+      <p class="checkpoint-tip">다섯 강을 모두 마치면 총정리를 시작할 수 있어요.</p>
+      <div class="lesson-list">
+        ${lessons.slice(block.start, block.end).map(({ title }, offset) => {
+          const i = block.start + offset;
+          const done = progress.completed[i];
+          const state = done ? "✓ 완료" : (progress.rounds[i].done || progress.rounds[i].quiz) ? "이어서" : "학습";
+          return lessonButton(i, `<span>${i + 1}강 · ${title}</span><span>${state}</span>`, "lesson-item");
+        }).join("")}
+      </div>` : `
+      <div class="actions">${button("start-checkpoint", "총정리 시작", "primary")}</div>
+      <p class="checkpoint-tip">중간에 멈춰도 총정리 탭에서 이어 풀 수 있어요.</p>`}`;
+}
+
+function checkpointResults(block, record) {
+  const { best, missed } = record;
+  const total = block.words.length;
+  const correct = total - missed.length;
+  const points = checkpointScore(block, missed);
+  const next = blocks[block.index + 1];
+  const passed = checkpointPassed(record);
+  let title, feedback;
+  if (points >= passMark) {
+    title = next ? "총정리 통과" : "100강 완주";
+    feedback = `최고 ${best}점 · 통과 기준 ${passMark}점`;
+  } else if (passed) {
+    title = "다시 푼 결과";
+    feedback = `최고 ${best}점으로 통과 기록이 유지돼요.`;
+  } else {
+    title = "다시 도전해 보세요";
+    feedback = `${block.required - correct}개 더 맞히면 ${passMark}점으로 통과해요.`;
+  }
+  showProgress(total, total);
+  panel.innerHTML = `
+    <div class="results surface checkpoint">
+      <h2>${title}</h2>
+      <p class="score"><strong>${points}</strong>점</p>
+      <p>${block.label} · ${total}문제 중 ${correct}개 정답</p>
+      <p class="block-hint">${feedback}</p>
+    </div>
+    <div class="actions">
+      ${missed.length ? button("checkpoint-missed", "오답 복습") : ""}
+      ${passed && next
+        ? lessonButton(next.start, `${next.start + 1}강 시작`)
+        : button("start-checkpoint", passed ? "다시 풀기" : "다시 도전", "primary")}
+    </div>
+    ${passed && next ? '<button type="button" class="restart" data-action="start-checkpoint">총정리 다시 풀기</button>' : ""}
+    ${missed.length ? `<h3 class="retry-title">이번에 틀린 항목 ${missed.length}개</h3>${wordList(missed)}` : ""}`;
 }
 
 function openNotebook() {
   const body = $("#note-body");
-  body.innerHTML = mistakes.size
-    ? `<p>평가에서 다시 맞히면 목록에서 빠집니다.</p>
+  const available = availableMistakes();
+  const hidden = mistakes.size - available.length;
+  const saved = hidden ? `<p>잠긴 강의 오답 ${hidden}개도 보관 중입니다. 해당 강이 열리면 다시 표시됩니다.</p>` : "";
+  body.innerHTML = saved + (available.length
+    ? `<p>평가나 총정리에서 다시 맞히면 목록에서 빠집니다.</p>
         <div class="actions">${button("retry", "다시 평가")}${button("all-missed", "오답 복습", "primary")}</div>
-        ${wordList([...mistakes])}`
-    : `<p>아직 오답이 없습니다. 평가에서 틀린 단어와 표현이 여기에 모입니다.</p>
-       ${button("open-test", "평가로 이동", "primary")}`;
+        ${wordList(available)}`
+    : `<p>현재 복습할 오답이 없습니다. 평가와 총정리에서 틀린 항목이 여기에 모입니다.</p>
+       ${button("open-test", "평가로 이동", "primary")}`);
   notebook.showModal();
   notebook.scrollTop = 0;
 }
@@ -416,17 +560,31 @@ function updatePicker() {
     "기초 생활", "가족과 대화", "시간과 집", "식사와 외출", "표현과 일상",
     "회화 · 인사와 대화", "회화 · 가족과 집", "회화 · 식사와 쇼핑", "회화 · 약속과 이동", "회화 · 연락과 일상",
   ];
-  picker.innerHTML = topics.map((topic, group) => {
-    const start = group * 10;
-    const options = lessons.slice(start, start + 10).map(({ title, words }, j) => {
-      const i = start + j;
+  const checking = mode === "checkpoint";
+  picker.setAttribute("aria-label", checking ? "총정리 범위 선택" : "단어와 표현 강의 선택");
+  picker.innerHTML = blocks.map(block => {
+    const locked = !canOpenLesson(block.start, progress.checkpoints);
+    const disabled = locked ? "disabled" : "";
+    const record = progress.checkpoints[block.index];
+    const prefix = locked ? "🔒 " : checkpointPassed(record) ? "✓ " : "";
+    if (checking) {
+      const status = record.attempt ? "진행 중" : record.best === null ? "총정리" : `최고 ${record.best}점`;
+      return `<option value="${block.start}" ${disabled}>${prefix}${block.label} · ${status}</option>`;
+    }
+    const options = lessons.slice(block.start, block.end).map(({ title, words }, j) => {
+      const i = block.start + j;
       const n = progress.scores[i];
       const recent = n === null ? "" : ` · 최근 ${n}/${words.length}`;
       const done = progress.completed[i] ? "✓ " : "";
-      return `<option value="${i}">${done}${i + 1}강 · ${title}${recent}</option>`;
+      return `<option value="${i}" ${disabled}>${locked ? prefix : done}${i + 1}강 · ${title}${recent}</option>`;
     });
-    return `<optgroup label="${start + 1}~${start + 10}강 · ${topic}">${options.join("")}</optgroup>`;
+    const topic = topics[Math.floor(block.start / 10)];
+    return `<optgroup label="${prefix}${block.label} · ${topic}">${options.join("")}</optgroup>`;
   }).join("");
+  if (checking) {
+    picker.value = String(currentBlock().start);
+    return;
+  }
   if (reviewingMistakes) picker.add(new Option(`오답 ${words.length}개`, "missed"));
   picker.value = reviewingMistakes ? "missed" : String(progress.lesson);
 }
@@ -437,18 +595,26 @@ function render() {
   document.querySelectorAll("[data-mode]").forEach(tab => {
     tab.setAttribute("aria-pressed", tab.dataset.mode === mode);
   });
+  $("#lock-notice").hidden = !lockNotice;
+  $("#lock-notice").textContent = lockNotice;
   updatePicker();
   if (mode === "learn") learn();
   if (mode === "match") match();
   if (mode === "test") testQuestion();
+  if (mode === "checkpoint") checkpointView();
 }
 
 function switchMode(next) {
+  if (next === "checkpoint" && reviewingMistakes) return selectGroup(progress.lesson, null, next);
+  const wasChecking = mode === "checkpoint";
+  lockNotice = "";
   mode = next;
   if (mode === "match" && review?.rounds.every(r => r.matched.size === r.columns.symbol.length)) {
     review = null;
   }
+  if (wasChecking || next === "checkpoint") save();
   render();
+  window.scrollTo(0, 0);
 }
 
 const actions = {
@@ -479,10 +645,19 @@ const actions = {
   review: () => switchMode("match"),
   round: () => { review.index++; render(); },
   test: () => { test = null; switchMode("test"); },
-  advance: () => { test.index++; render(); },
+  advance: advanceQuestion,
+  checkpoint: () => switchMode("checkpoint"),
+  "start-checkpoint": () => {
+    if (mode !== "checkpoint") return;
+    lockNotice = "";
+    startCheckpoint(currentBlock(), progress);
+    save();
+    render();
+  },
+  "checkpoint-missed": () => selectGroup(progress.lesson, currentCheckpoint().missed, "match"),
   missed: () => selectGroup(progress.lesson, missedWords(), "match"),
-  "all-missed": () => selectGroup(progress.lesson, [...mistakes], "match"),
-  retry: () => selectGroup(progress.lesson, [...mistakes], "test"),
+  "all-missed": () => selectGroup(progress.lesson, availableMistakes(), "match"),
+  retry: () => selectGroup(progress.lesson, availableMistakes(), "test"),
   "open-test": () => {
     if (test?.index === words.length || reviewingMistakes) selectGroup(progress.lesson, null, "test");
     else switchMode("test");
@@ -506,9 +681,10 @@ document.addEventListener("visibilitychange", () => {
 document.addEventListener("click", event => {
   const target = event.target.closest("button");
   if (!target || target.disabled) return;
-  const { mode: next, action, column, index, choice, study, say } = target.dataset;
+  const { mode: next, action, column, index, choice, study, say, lesson } = target.dataset;
   if (say) return speak(say);
   if (next) return switchMode(next);
+  if (lesson !== undefined) return selectGroup(Number(lesson));
   if (column) {
     const round = review.rounds[review.index];
     return updateMatch(round, chooseTile(round, column, round.columns[column][index]));
@@ -522,7 +698,6 @@ document.addEventListener("click", event => {
   }
 });
 
-$("#mistake-count").textContent = mistakes.size;
 const initialLesson = linkedLesson();
-if (initialLesson === null) render();
-else selectGroup(initialLesson);
+const resumeCheckpoint = progress.checking && (initialLesson === null || initialLesson === progress.lesson);
+selectGroup(initialLesson ?? progress.lesson, null, resumeCheckpoint ? "checkpoint" : "learn");
