@@ -21,7 +21,7 @@ function loadProgress() {
     restoreStudy(words, saved?.rounds?.[i], saved?.positions?.[i]));
   const completed = lessons.map(({ words }, i) =>
     saved?.completed?.[i] === true || rounds[i].done === words.length);
-  return {
+  const data = {
     lesson: valid(saved?.lesson, lessons.length) ? saved.lesson : 0,
     rounds, completed,
     checkpoints: restoreCheckpoints(completed, saved?.checkpoints),
@@ -31,6 +31,15 @@ function loadProgress() {
       valid(saved?.scores?.[i], words.length + 1) ? saved.scores[i] : null),
     mistakes: new Set(allWords.filter(word => wrong.includes(word.th))),
   };
+  data.plan = restorePlan(data, saved?.plan);
+  data.drills = restoreDrills(data, saved?.drills);
+  const completedScenes = Array.isArray(saved?.conversations) ? saved.conversations : [];
+  data.conversations = new Set(dialogues.filter(scene => completedScenes.includes(scene.id)).map(scene => scene.id));
+  const screen = saved?.training;
+  if (typeof screen === "string" && (["home", "listen", "talk"].includes(screen) || Object.hasOwn(data.drills, screen))) {
+    data.training = screen;
+  }
+  return data;
 }
 
 const progress = loadProgress();
@@ -60,12 +69,14 @@ function currentCheckpoint() {
 
 function save() {
   $("#mistake-count").textContent = availableMistakes().length;
-  const { lesson, rounds, completed, scores, autoListen } = progress;
+  const { lesson, rounds, completed, scores, autoListen, plan, drills } = progress;
   try {
     const wrong = [...mistakes].map(word => word.th);
     const checkpoints = progress.checkpoints.map(packCheckpoint);
     localStorage.setItem(key, JSON.stringify({
       lesson, rounds, completed, scores, wrong, autoListen, checkpoints, checking: mode === "checkpoint",
+      plan, drills, conversations: [...progress.conversations],
+      training: mode === "train" ? (trainingPage === "result" ? "home" : trainingPage) : undefined,
     }));
   } catch {
     $("#storage-notice").hidden = false;
@@ -201,7 +212,7 @@ function learn() {
       </dl>
       <p>aa, ii, uu, ee, oo는 길게 읽습니다. ae는 ‘애’, ue는 ‘으’, oe는 ‘어’에 가깝습니다. aw는 입을 둥글게 벌려 ‘어’와 ‘오’ 사이로, aaw는 더 길게 읽습니다. ph, th, kh는 ‘ㅍ, ㅌ, ㅋ’처럼 숨을 내보냅니다.</p>
     </details>`;
-  if (progress.autoListen && !document.hidden && !notebook.open) speak(word.th, true);
+  if (progress.autoListen && !document.hidden && !notebook.open && !$("#calendar").open) speak(word.th, true);
 }
 
 function match() {
@@ -268,18 +279,24 @@ function missedWords() {
 }
 
 // 학습과 평가에서 같은 보기를 쓰되, 재도전과 정식 채점은 별도로 처리한다.
-function choicePanel({ word, askThai, choices, answer, wrong = [], study = false }) {
+function choicePanel(question, action) {
+  const { word, askThai, answer } = question;
   return `
     <p class="instruction">${askThai ? "알맞은 태국어를 고르세요." : "한국어 뜻을 고르세요."}</p>
     <div class="prompt surface">
       ${askThai ? korean(word) : thai(word)}
       ${!askThai || answer ? listenButton(word, true, "문제의") : ""}
     </div>
-    <div class="choices">
+    ${answerChoices(question, action)}`;
+}
+
+function answerChoices({ word, askThai, choices, answer, wrong = [], study = false }, action) {
+  const attribute = action ?? (study ? "study" : "choice");
+  return `<div class="choices">
       ${choices.map((choice, i) => {
         const right = answer && choice === word;
         const incorrect = wrong.includes(choice.th) || (!right && choice === answer);
-        return `<button type="button" data-${study ? "study" : "choice"}="${i}" ${answer || incorrect ? "disabled" : ""}
+        return `<button type="button" data-${attribute}="${i}" ${answer || incorrect ? "disabled" : ""}
             class="choice ${right ? "right" : incorrect ? "wrong" : ""}">
             <span class="ordinal">${i + 1}</span>
             ${askThai ? thai(choice) : korean(choice)}
@@ -301,8 +318,10 @@ function studyQuestion() {
 function studyAnswer(index) {
   const quiz = round.quiz;
   if (!quiz) return;
+  const word = studyWord(words, round);
   const correct = tryStudyAnswer(words, round, quiz.choices[index]);
   if (correct === undefined) return;
+  if (!reviewingMistakes && correct) addToPlan(progress.plan, word, quiz.wrong.length > 0);
   if (!reviewingMistakes && round.done === words.length) progress.completed[progress.lesson] = true;
   save();
 
@@ -377,6 +396,7 @@ function answer(index) {
   const question = session?.questions[session.index];
   if (!question || question.answer || !question.choices[index]) return;
   answerQuestion(question, question.choices[index], mistakes);
+  if (question.answer !== question.word) addToPlan(progress.plan, question.word, true);
   if (mode === "test" && !reviewingMistakes && test.index === words.length - 1) {
     progress.scores[progress.lesson] = score();
   }
@@ -511,6 +531,10 @@ function speechError(automatic, code) {
   const blocked = code === "not-allowed" || code === "NotAllowedError";
   const hint = blocked ? "첫 발음은 ‘듣기’를 눌러 시작하세요."
     : "태국어 음성 설정을 확인해 주세요.";
+  if ($("#audio-note") && !notebook.open) {
+    $("#audio-note").textContent = blocked ? "다시 듣기를 눌러 주세요." : "음성을 재생할 수 없어요. 글자로도 풀 수 있어요.";
+    return;
+  }
   if (automatic && $("#voice-note")) {
     $("#voice-note").textContent = hint;
     return;
@@ -529,9 +553,10 @@ function stopSpeaking() {
   utterance = null;
 }
 
-function speak(text, automatic = false) {
+function speak(text, automatic = false, rate = 0.85) {
   stopSpeaking();
   if ($("#voice-note")) $("#voice-note").textContent = "";
+  if ($("#audio-note")) $("#audio-note").textContent = "";
   try {
     const synth = window.speechSynthesis;
     if (!synth || !window.SpeechSynthesisUtterance) return speechError(automatic);
@@ -542,7 +567,7 @@ function speak(text, automatic = false) {
     utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = "th-TH";
     if (voice) utterance.voice = voice;
-    utterance.rate = 0.85;
+    utterance.rate = rate;
     utterance.onerror = event => {
       utterance = null;
       if (!["canceled", "interrupted"].includes(event.error)) speechError(automatic, event.error);
@@ -597,6 +622,12 @@ function render() {
   });
   $("#lock-notice").hidden = !lockNotice;
   $("#lock-notice").textContent = lockNotice;
+  const training = mode === "train";
+  $(".lesson-row").hidden = training && trainingPage === "home";
+  $(".picker").hidden = training;
+  $("#training-back").hidden = !training;
+  $("#progress").hidden = training && !progress.drills[trainingPage];
+  if (training) return renderTraining();
   updatePicker();
   if (mode === "learn") learn();
   if (mode === "match") match();
@@ -605,14 +636,15 @@ function render() {
 }
 
 function switchMode(next) {
-  if (next === "checkpoint" && reviewingMistakes) return selectGroup(progress.lesson, null, next);
-  const wasChecking = mode === "checkpoint";
+  if (next === "train") trainingPage = "home";
+  if ((next === "checkpoint" || next === "train") && reviewingMistakes) return selectGroup(progress.lesson, null, next);
+  const previous = mode;
   lockNotice = "";
   mode = next;
   if (mode === "match" && review?.rounds.every(r => r.matched.size === r.columns.symbol.length)) {
     review = null;
   }
-  if (wasChecking || next === "checkpoint") save();
+  if ([previous, next].some(value => value === "checkpoint" || value === "train")) save();
   render();
   window.scrollTo(0, 0);
 }
@@ -685,6 +717,9 @@ document.addEventListener("click", event => {
   if (say) return speak(say);
   if (next) return switchMode(next);
   if (lesson !== undefined) return selectGroup(Number(lesson));
+  if (mode === "train" && target.matches("[data-train],[data-scene],[data-drill]")) {
+    return handleTraining(target.dataset);
+  }
   if (column) {
     const round = review.rounds[review.index];
     return updateMatch(round, chooseTile(round, column, round.columns[column][index]));
@@ -698,6 +733,14 @@ document.addEventListener("click", event => {
   }
 });
 
+setupCalendar();
 const initialLesson = linkedLesson();
-const resumeCheckpoint = progress.checking && (initialLesson === null || initialLesson === progress.lesson);
-selectGroup(initialLesson ?? progress.lesson, null, resumeCheckpoint ? "checkpoint" : "learn");
+let initialMode = "learn";
+if (initialLesson === null || initialLesson === progress.lesson) {
+  if (progress.checking) initialMode = "checkpoint";
+  else if (progress.training) {
+    initialMode = "train";
+    trainingPage = progress.training;
+  }
+}
+selectGroup(initialLesson ?? progress.lesson, null, initialMode);

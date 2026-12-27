@@ -7,22 +7,37 @@
   <meta name="description" content="생활 태국어 기초 500개와 짧은 회화 표현 500개를 100강으로 익히고 퀴즈와 짝 맞추기로 복습하는 단어장">
   <title>ThaiVoca · 태국어 단어장</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
   <script defer src="words.js?v=3"></script>
   <script defer src="phrases.js?v=3"></script>
   <script defer src="practice.js"></script>
   <script defer src="study.js?v=2"></script>
   <script defer src="checkpoints.js?v=4"></script>
-  <script defer src="app.js?v=4"></script>
+  <script defer src="activity.js?v=5"></script>
+  <script defer src="dialogues.js?v=5"></script>
+  <script defer src="training.js?v=5"></script>
+  <script defer src="calendar.js?v=5"></script>
+  <script defer src="training-view.js?v=5"></script>
+  <script defer src="app.js?v=5"></script>
 </head>
 <body>
   <svg class="definitions" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="speaker" viewBox="0 0 24 24">
       <path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/>
     </symbol>
+    <symbol id="calendar-icon" viewBox="0 0 24 24">
+      <rect x="3" y="5" width="18" height="16" rx="3"/>
+      <path d="M7 3v4m10-4v4M3 10h18M9 15l2 2 4-4"/>
+    </symbol>
   </svg>
   <header>
     <h1><img src="icon.svg" alt="" width="32" height="32">ThaiVoca</h1>
+    <button type="button" id="history" aria-haspopup="dialog" aria-controls="calendar">
+      <svg class="icon" aria-hidden="true"><use href="#calendar-icon"/></svg>
+      <span class="sr-only">학습 기록 열기</span>
+      <span><b id="streak">연속 0일</b><span id="elapsed">누적 0분</span></span>
+      <span id="attendance" role="status"></span>
+    </button>
     <button type="button" id="mistakes" aria-haspopup="dialog">
       <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/></svg>
       오답 <b id="mistake-count">0</b>
@@ -34,12 +49,14 @@
       <button type="button" data-mode="match" aria-pressed="false">복습</button>
       <button type="button" data-mode="test" aria-pressed="false">평가</button>
       <button type="button" data-mode="checkpoint" aria-pressed="false">총정리</button>
+      <button type="button" data-mode="train" aria-pressed="false">연습</button>
     </nav>
     <div class="lesson-row">
       <label class="picker">
         <select id="lesson" aria-label="단어와 표현 강의 선택"></select>
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
       </label>
+      <button type="button" id="training-back" data-train="home" hidden>‹ 연습 목록</button>
       <span class="count" id="count"></span>
     </div>
     <div id="progress" aria-hidden="true"></div>
@@ -54,6 +71,14 @@
       <button id="close" type="button" autofocus>닫기</button>
     </div>
     <div id="note-body"></div>
+  </dialog>
+  <dialog id="calendar" aria-labelledby="calendar-title">
+    <div class="note-header">
+      <h2 id="calendar-title">학습 기록</h2>
+      <button id="calendar-close" type="button" autofocus>닫기</button>
+    </div>
+    <div id="history-body"></div>
+    <p class="history-tip">첫 학습 행동에 자동 출석해요. 화면을 떠나거나 1분간 조작이 없으면 시간 측정을 멈춰요.</p>
   </dialog>
   <div id="message" role="status" aria-live="polite"></div>
 </body>
