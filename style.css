@@ -116,7 +116,7 @@ nav [aria-pressed="true"] { color: var(--teal); border-color: currentColor; font
   min-height: clamp(21rem, 48svh, 27rem);
 }
 .flash .symbol { font-size: clamp(3.4rem, 9svh, 5rem); line-height: 1.2; }
-.flash h2 { font-size: 1.65rem; margin-top: .5rem; }
+.flash h2 { font-size: 1.65rem; margin-top: .5rem; word-break: keep-all; text-wrap: balance; }
 .divider { width: 3.25rem; border-top: 1px solid var(--line); margin: 1.3rem auto 1rem; }
 .thai { display: flex; flex-direction: column; align-items: inherit; min-width: 0; }
 [lang="th"] {
@@ -198,6 +198,19 @@ nav [aria-pressed="true"] { color: var(--teal); border-color: currentColor; font
 .guide dl { display: flex; justify-content: space-between; text-align: center; }
 .guide dt { font-size: 1.4rem; color: var(--ink); }
 .guide dd { font-size: .875rem; }
+.parts summary { color: var(--teal); font-weight: 650; }
+.parts + .guide { margin-top: 0; }
+.part-buttons { display: flex; gap: .4rem; }
+.part-buttons button {
+  flex: 1;
+  min-width: 0;
+  padding: .5rem .2rem;
+  color: var(--ink);
+  background: white;
+  border: 1px solid var(--line);
+}
+.part-buttons [lang="th"] { font-size: 1.15rem; }
+.part-buttons .sound { font-size: .875rem; }
 #storage-notice { color: var(--red); }
 
 /* 세 칸 짝 맞추기 */

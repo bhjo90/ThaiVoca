@@ -5,7 +5,7 @@ const { join } = require("node:path");
 const { runInNewContext } = require("node:vm");
 
 // 브라우저에서 직접 읽는 스크립트를 같은 전역 환경에서 검사한다.
-const source = ["words.js", "practice.js", "study.js"]
+const source = ["words.js", "phrases.js", "practice.js", "study.js"]
   .map(name => readFileSync(join(__dirname, "..", name), "utf8")).join("\n");
 const {
   lessons, makeReview, chooseTile, makeTest, answerQuestion,
@@ -16,18 +16,56 @@ const {
 `);
 const words = lessons.flatMap(lesson => lesson.words);
 
-test("생활 어휘 500개는 심볼, 한국어, 태국어로 각각 구분할 수 있다", () => {
-  assert.equal(lessons.length, 50);
-  for (const group of lessons) assert.equal(group.words.length, 10);
+test("100강의 1,000개 항목은 심볼, 한국어, 태국어로 각각 구분할 수 있다", () => {
+  assert.equal(lessons.length, 100);
+  for (const [lesson, group] of lessons.entries()) {
+    assert.equal(group.words.length, 10);
+    assert.ok(group.words.every(word => word.lesson === lesson));
+  }
   for (const key of ["symbol", "ko", "th"]) {
     const normalized = words.map(word => word[key].normalize("NFKC").replace(/[\uFE0E\uFE0F]/g, ""));
-    assert.equal(new Set(normalized).size, 500, key);
+    assert.equal(new Set(normalized).size, 1000, key);
   }
   for (const word of words) {
     assert.ok(word.symbol);
     assert.match(word.ko, /[가-힣]/);
     assert.match(word.th, /^[ก-๛]+$/);
-    assert.match(word.sound, /^[\p{Script=Latin}-]+$/u);
+    assert.match(word.sound, /^[\p{Script=Latin}-]+(?: [\p{Script=Latin}-]+){0,2}$/u);
+  }
+});
+
+test("51~100강은 2~3단어로 구성하고 전체 표기와 단어별 발음을 일치시킨다", () => {
+  const basics = words.slice(0, 500);
+  assert.ok(basics.every(word => !word.parts));
+  const readings = new Map(basics.map(word => [word.th, word.sound]));
+  for (const { th, sound, parts } of words.slice(500)) {
+    assert.ok(parts.length === 2 || parts.length === 3, th);
+    assert.equal(th, parts.map(part => part.th).join(""));
+    assert.equal(sound, parts.map(part => part.sound).join(" "));
+    for (const part of parts) {
+      assert.match(part.th, /^[ก-๛]+$/);
+      assert.match(part.sound, /^\p{Script=Latin}+(?:-\p{Script=Latin}+)*$/u, part.th);
+      if (readings.has(part.th)) assert.equal(part.sound, readings.get(part.th), part.th);
+      readings.set(part.th, part.sound);
+    }
+  }
+  assert.equal(lessons[50].words[0].th, "สบายดีไหม");
+  assert.equal(lessons[50].words[0].sound, "sà-baai dii mǎi");
+  assert.equal(lessons.at(-1).words.at(-1).th, "ทำได้แล้ว");
+});
+
+test("단어와 표현이 섞인 오답을 복습해도 해당 강에서만 평가 보기를 뽑는다", () => {
+  const mixed = [words[0], words[499], words[500], words[721], words.at(-1)];
+  const { rounds } = makeReview(mixed);
+  const board = rounds[0];
+  for (const word of mixed) {
+    chooseTile(board, "symbol", word);
+    chooseTile(board, "ko", word);
+    assert.equal(chooseTile(board, "th", word), true);
+  }
+  assert.equal(board.matched.size, mixed.length);
+  for (const { word, choices } of makeTest(mixed).questions) {
+    assert.ok(choices.every(choice => choice.lesson === word.lesson));
   }
 });
 
@@ -84,7 +122,7 @@ test("세 칸을 어떤 순서로 눌러도 같은 단어일 때만 잠긴다", 
   assert.equal(Object.keys(round.picks).length, 0);
 });
 
-test("1~500개 오답 복습은 각 목표를 한 번만 내고 작은 판에도 보기를 채운다", () => {
+test("1~1,000개 오답 복습은 각 목표를 한 번만 내고 작은 판에도 보기를 채운다", () => {
   for (let n = 1; n <= words.length; n++) {
     const targets = words.slice(0, n);
     const { rounds } = makeReview(targets);
@@ -109,7 +147,7 @@ test("1~500개 오답 복습은 각 목표를 한 번만 내고 작은 판에도
   }
 });
 
-test("50강 모두 매 카드 직후 같은 단어를 내고 앞서 본 보기만 섞는다", () => {
+test("100강 모두 매 카드 직후 같은 항목을 내고 두 번째부터 앞서 본 보기만 섞는다", () => {
   for (const { words } of lessons) {
     const round = restoreStudy(words);
     for (let i = 0; i < words.length; i++) {
