@@ -51,7 +51,15 @@ function save() {
   }
 }
 
+// 공유한 강의 링크로 열어도, 이후 다른 강에서 새로고침하면 그 강을 이어 간다.
+function linkedLesson() {
+  const match = /^#lesson-([1-9]\d*)$/.exec(location.hash);
+  return match && Number(match[1]) <= lessons.length ? Number(match[1]) - 1 : null;
+}
+
 function selectGroup(lesson, missed = null, start = "learn") {
+  const linked = linkedLesson();
+  if (linked !== null && linked !== lesson) history.replaceState(null, "", `#lesson-${lesson + 1}`);
   progress.lesson = lesson;
   reviewingMistakes = Boolean(missed);
   words = missed ?? lessons[lesson].words;
@@ -92,12 +100,26 @@ function button(action, label, type = "", disabled = false) {
   return `<button type="button" class="btn ${type}" data-action="${action}" ${disabled ? "disabled" : ""}>${label}</button>`;
 }
 
+function listenByWord(parts) {
+  if (!parts) return "";
+  return `
+    <details class="guide parts">
+      <summary>단어별 듣기 · ${parts.length}개</summary>
+      <div class="part-buttons">
+        ${parts.map(part => `
+          <button type="button" data-say="${part.th}">${thai(part)}</button>
+        `).join("")}
+      </div>
+    </details>`;
+}
+
 function learn() {
   if (round.done === words.length) return studyResults();
   if (round.quiz) return studyQuestion();
   const step = round.done - lookBack;
   const word = studyWord(words, round, step);
-  showProgress(step + 1, words.length, lookBack ? "이전 " : "단어 ", step + .5);
+  const label = word.parts ? "표현 " : "단어 ";
+  showProgress(step + 1, words.length, lookBack ? "이전 " : label, step + .5);
   panel.innerHTML = `
     <article class="flash surface" aria-live="polite">
       <div class="symbol" aria-hidden="true">${symbol(word)}</div>
@@ -116,8 +138,10 @@ function learn() {
       ${button("previous", "이전", "", step === 0)}
       ${lookBack ? button("next", "다음 카드", "primary") : button("quiz", "퀴즈 풀기", "primary")}
     </div>
+    ${listenByWord(word.parts)}
     <details class="guide">
       <summary>영문 발음 읽는 법</summary>
+      ${word.parts ? "<p>영문 발음에서 띄어쓰기는 단어를, 붙임표(-)는 한 단어 안의 음절을 구분합니다.</p>" : ""}
       <p>성조는 모음 위에 표시합니다.</p>
       <dl>
         <div><dt>a</dt><dd>평평하게</dd></div>
@@ -270,7 +294,7 @@ function studyResults() {
       ${nextLesson ? button("next-lesson", "다음 강", "primary") : button("test", "평가하기", "primary")}
     </div>
     <button type="button" class="restart" data-action="restart">이 라운드 다시 학습</button>
-    ${retried.length ? `<h3 class="retry-title">다시 푼 단어</h3>${wordList(retried)}` : ""}`;
+    ${retried.length ? `<h3 class="retry-title">다시 푼 항목</h3>${wordList(retried)}` : ""}`;
 }
 
 function testQuestion() {
@@ -330,7 +354,7 @@ function openNotebook() {
     ? `<p>평가에서 다시 맞히면 목록에서 빠집니다.</p>
         <div class="actions">${button("retry", "다시 평가")}${button("all-missed", "오답 복습", "primary")}</div>
         ${wordList([...mistakes])}`
-    : `<p>아직 오답이 없습니다. 평가에서 틀린 단어가 여기에 모입니다.</p>
+    : `<p>아직 오답이 없습니다. 평가에서 틀린 단어와 표현이 여기에 모입니다.</p>
        ${button("open-test", "평가로 이동", "primary")}`;
   notebook.showModal();
   notebook.scrollTop = 0;
@@ -388,7 +412,10 @@ function speak(text, automatic = false) {
 }
 
 function updatePicker() {
-  const topics = ["기초 생활", "가족과 대화", "시간과 집", "식사와 외출", "표현과 일상"];
+  const topics = [
+    "기초 생활", "가족과 대화", "시간과 집", "식사와 외출", "표현과 일상",
+    "회화 · 인사와 대화", "회화 · 가족과 집", "회화 · 식사와 쇼핑", "회화 · 약속과 이동", "회화 · 연락과 일상",
+  ];
   picker.innerHTML = topics.map((topic, group) => {
     const start = group * 10;
     const options = lessons.slice(start, start + 10).map(({ title, words }, j) => {
@@ -465,6 +492,10 @@ const actions = {
 picker.addEventListener("change", () => {
   if (picker.value !== "missed") selectGroup(Number(picker.value), null, mode);
 });
+window.addEventListener("hashchange", () => {
+  const lesson = linkedLesson();
+  if (lesson !== null) selectGroup(lesson);
+});
 $("#mistakes").addEventListener("click", () => { stopSpeaking(); openNotebook(); });
 $("#close").addEventListener("click", () => notebook.close());
 notebook.addEventListener("close", stopSpeaking);
@@ -492,4 +523,6 @@ document.addEventListener("click", event => {
 });
 
 $("#mistake-count").textContent = mistakes.size;
-render();
+const initialLesson = linkedLesson();
+if (initialLesson === null) render();
+else selectGroup(initialLesson);
