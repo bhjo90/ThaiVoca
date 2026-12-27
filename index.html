@@ -7,12 +7,13 @@
   <meta name="description" content="생활 태국어 기초 500개와 짧은 회화 표현 500개를 100강으로 익히고 퀴즈와 짝 맞추기로 복습하는 단어장">
   <title>ThaiVoca · 태국어 단어장</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
   <script defer src="words.js?v=3"></script>
   <script defer src="phrases.js?v=3"></script>
   <script defer src="practice.js"></script>
   <script defer src="study.js?v=2"></script>
-  <script defer src="app.js?v=3"></script>
+  <script defer src="checkpoints.js?v=4"></script>
+  <script defer src="app.js?v=4"></script>
 </head>
 <body>
   <svg class="definitions" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -32,6 +33,7 @@
       <button type="button" data-mode="learn" aria-pressed="true">학습</button>
       <button type="button" data-mode="match" aria-pressed="false">복습</button>
       <button type="button" data-mode="test" aria-pressed="false">평가</button>
+      <button type="button" data-mode="checkpoint" aria-pressed="false">총정리</button>
     </nav>
     <div class="lesson-row">
       <label class="picker">
@@ -41,6 +43,7 @@
       <span class="count" id="count"></span>
     </div>
     <div id="progress" aria-hidden="true"></div>
+    <p id="lock-notice" role="status" hidden></p>
     <section id="panel" aria-label="학습 내용"></section>
     <p id="storage-notice" role="status" hidden>브라우저 저장이 꺼져 있어 이 창에서만 기록이 유지됩니다.</p>
     <noscript>단어장을 사용하려면 브라우저에서 자바스크립트를 켜 주세요.</noscript>
